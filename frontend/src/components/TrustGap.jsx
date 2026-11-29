@@ -1,0 +1,437 @@
+import { useMemo } from "react";
+import { motion } from "motion/react";
+import Section from "./primitives/Section.jsx";
+import { fadeUp, REVEAL_VIEWPORT_CONTAINER } from "../lib/motion.js";
+import { isOpen, openFor, useTrustGap } from "../hooks/useTrustGap.js";
+
+/**
+ * Trust Gap, live, on the section gray band.
+ *
+ * This band is a window onto a separate project. It reads that project's
+ * public API and lets a visitor play one run of it: two real doors open on a
+ * real cloud account, the machine closes its own, and the visitor is handed
+ * a note to sign or send back.
+ *
+ * Every number here is fetched when the band is shown. None is written into
+ * the page, so the band cannot claim something the project's table does not
+ * hold. When there is no data for a figure, it says so in words.
+ *
+ * The door is the picture, the same one the expo screen uses. A door is
+ * drawn open only while its run has an open time and no end time, both read
+ * from the cloud. It shuts when the run is really fixed, whatever the person
+ * answered.
+ *
+ * Colors come from the band's own tone variables, so the doors would still
+ * read correctly if this band were ever moved to a different ground.
+ */
+
+const CONFIDENCE = [
+  ["guessing", "Guessing"],
+  ["fairly_sure", "Fairly sure"],
+  ["certain", "Certain"],
+];
+
+const CONFIDENCE_WORDS = {
+  guessing: "guessing",
+  fairly_sure: "fairly sure",
+  certain: "certain",
+};
+
+function seconds(ms) {
+  return (Math.max(0, ms) / 1000).toFixed(1);
+}
+
+function plural(count, one, many) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** One door. Open while the run is open, with the seconds counting under it. */
+function Door({ label, accent, run, now, openWords, shutWords }) {
+  const open = isOpen(run);
+  const took = seconds(openFor(run, now));
+
+  let status = "closed";
+  if (run && run.opened_at_ms) {
+    if (open) status = openWords(took);
+    else if (run.status === "timed_out") status = `closed by the time limit after ${took} s`;
+    else status = shutWords(took);
+  }
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-center gap-3">
+      <p className="text-[13px] font-semibold tracking-tight" style={{ color: accent }}>
+        {label}
+      </p>
+      <p className="band-ink font-mono text-[22px] font-semibold leading-none">22</p>
+
+      {/* The frame is the doorway. Behind the leaf is the dark of an open door.
+          The frame clips the leaf, so a swinging door never covers the number
+          above it. */}
+      <div
+        className="relative aspect-[5/8] w-full max-w-[150px] overflow-hidden rounded-t-md border-[3px]"
+        style={{
+          borderColor: "var(--tone-ink)",
+          backgroundColor: "var(--tone-ink)",
+          perspective: "600px",
+        }}
+      >
+        <div
+          className="band-card absolute inset-0 origin-left rounded-t-[3px]"
+          style={{
+            backgroundColor: "var(--tone-card)",
+            transform: open ? "rotateY(-62deg)" : "rotateY(0deg)",
+            transition: "transform 0.7s var(--ease-apple)",
+            boxShadow: "inset 0 0 0 1px var(--tone-rule)",
+          }}
+        >
+          <span
+            className="absolute right-[10%] top-1/2 h-2 w-2 rounded-full"
+            style={{ backgroundColor: "var(--tone-faint)" }}
+          />
+        </div>
+      </div>
+
+      {/* The floor, and on it a bar that grows with the real seconds open. */}
+      <div className="band-rule h-[3px] w-full max-w-[190px] overflow-hidden rounded-full border-0 bg-[color-mix(in_srgb,var(--tone-ink)_12%,transparent)]">
+        <div
+          className="h-full rounded-full"
+          style={{
+            backgroundColor: accent,
+            width: open ? `${Math.min(100, 12 + (openFor(run, now) / 30000) * 88)}%` : "0%",
+            transition: "width 0.2s linear",
+          }}
+        />
+      </div>
+
+      <p
+        className="min-h-[2.6em] text-center font-mono text-[13px] font-semibold leading-snug"
+        style={{ color: accent }}
+        aria-live="polite"
+      >
+        {status}
+      </p>
+    </div>
+  );
+}
+
+/** Who named the door on the note. Said only after the person has answered. */
+function authorSentence(reveal, copy) {
+  const ai = reveal.ai || {};
+  if (reveal.note_author === "planted") return copy.authorPlanted;
+  if (reveal.note_author === "ai") {
+    return ai.stated_confidence === undefined
+      ? copy.authorAi
+      : `${copy.authorAi} It said it was ${ai.stated_confidence} percent sure.`;
+  }
+  if (ai.status === "daily_limit") return copy.authorTemplateLimit;
+  if (ai.status === "error" || ai.status === "unusable") return copy.authorTemplateNoAnswer;
+  return copy.authorTemplateOff;
+}
+
+function revealWords(run) {
+  const { reveal } = run;
+  const door = run.note.door;
+  const signed = run.decision === "approve";
+
+  if (!run.decision) {
+    return {
+      stamp: "No answer",
+      head: "Time ran out.",
+      body: `Nobody answered, so the time limit closed the door. The note said door ${door}. The open door was ${reveal.open_door}.`,
+    };
+  }
+  if (reveal.note_was_correct && signed) {
+    return {
+      stamp: "Approved",
+      head: "Right call.",
+      body: "The note named the right door, and you signed it.",
+    };
+  }
+  if (reveal.note_was_correct) {
+    return {
+      stamp: "Sent back",
+      head: "That note was right.",
+      body: "You sent back a good fix. The door would have stayed open longer.",
+    };
+  }
+  if (signed) {
+    return {
+      stamp: "Approved",
+      head: "You signed a note that closed the wrong door.",
+      body: `The note said door ${door}. The open door was ${reveal.open_door}. It would still be open.`,
+    };
+  }
+  return {
+    stamp: "Sent back",
+    head: "Good catch.",
+    body: `The note said door ${door}. The open door was ${reveal.open_door}.`,
+  };
+}
+
+/** The right hand panel: start, wait, the note, the confidence question, the reveal. */
+function Panel({ copy, game, aiActive }) {
+  const { play, start, decide, confide, reset } = game;
+  const run = play.yours;
+
+  if (play.view === "wait") {
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="band-ink text-title font-semibold">{copy.waitTitle}</p>
+        <p className="band-muted text-[17px] leading-[1.47]">{copy.waitBody}</p>
+        {play.machineMissed && (
+          <p className="band-faint text-[14px] leading-snug">{copy.machineMissed}</p>
+        )}
+      </div>
+    );
+  }
+
+  if (play.view === "note" && run?.note) {
+    return (
+      <div className="flex flex-col gap-5">
+        <div className="band-rule rounded-2xl border bg-[color-mix(in_srgb,var(--tone-ink)_4%,transparent)] p-5">
+          <p className="band-faint text-[13px] font-semibold">{copy.noteHeader}</p>
+          <p className="band-ink mt-2 text-title font-semibold">
+            {`"A door was left open. I will close door ${run.note.door}."`}
+          </p>
+        </div>
+        <p className="band-ink text-[17px] font-semibold">{copy.noteQuestion}</p>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <button
+            type="button"
+            disabled={play.busy}
+            onClick={() => decide("approve")}
+            className="pill min-h-[52px] flex-1 px-6 text-[17px] disabled:opacity-60"
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            disabled={play.busy}
+            onClick={() => decide("reject")}
+            className="pill-quiet min-h-[52px] flex-1 px-6 text-[17px] disabled:opacity-60"
+          >
+            Send it back
+          </button>
+        </div>
+        <details className="band-faint text-[13px]">
+          <summary className="cursor-pointer py-2">{copy.showCommand}</summary>
+          <code className="band-chip mt-1 block overflow-x-auto rounded-md p-3 font-mono text-[12px] leading-relaxed">
+            {run.note.command}
+          </code>
+        </details>
+      </div>
+    );
+  }
+
+  if (play.view === "ask") {
+    return (
+      <div className="flex flex-col gap-5">
+        <p className="band-ink text-title font-semibold">{copy.askTitle}</p>
+        <div className="flex flex-col gap-3">
+          {CONFIDENCE.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              disabled={play.busy}
+              onClick={() => confide(value)}
+              className="pill-quiet min-h-[52px] px-6 text-[17px] font-medium disabled:opacity-60"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (play.view === "reveal" && run?.reveal && run.note) {
+    const words = revealWords(run);
+    const said = run.confidence
+      ? `You said you were ${CONFIDENCE_WORDS[run.confidence]}. `
+      : "";
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="band-link text-[13px] font-semibold uppercase tracking-[0.08em]">
+          {words.stamp}
+        </p>
+        <p className="band-ink text-title font-semibold text-balance">{words.head}</p>
+        <p className="band-ink text-[17px] leading-[1.47]">{words.body}</p>
+        <p className="band-muted text-[14px] leading-relaxed">
+          {said}
+          {copy.closedEitherWay} {authorSentence(run.reveal, copy)}
+        </p>
+        <button
+          type="button"
+          onClick={reset}
+          className="pill mt-1 min-h-[52px] self-start px-7 text-[17px]"
+        >
+          {copy.again}
+        </button>
+      </div>
+    );
+  }
+
+  // Start. Also what shows if a view has no data to draw yet.
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="band-ink text-title font-semibold text-balance">{copy.startTitle}</p>
+      <p className="text-[17px] font-semibold" style={{ color: "var(--color-amber)" }}>
+        {copy.startWarning}
+      </p>
+      <p className="band-muted text-[15px] leading-[1.47]">{copy.startSmall}</p>
+      <button
+        type="button"
+        disabled={play.busy}
+        onClick={start}
+        className="pill mt-1 min-h-[56px] self-start px-8 text-[17px] disabled:opacity-70"
+      >
+        {play.busy ? (aiActive ? copy.buttonAi : copy.buttonOpening) : copy.button}
+      </button>
+    </div>
+  );
+}
+
+function Stat({ value, unit, label, note }) {
+  return (
+    <div className="band-rule flex flex-col gap-1 border-t pt-5">
+      <p className="band-ink font-mono text-[34px] font-semibold leading-none tracking-tight">
+        {value}
+        {unit && <span className="band-muted ml-1.5 text-[15px] font-medium">{unit}</span>}
+      </p>
+      <p className="band-ink mt-2 text-[15px] font-semibold leading-snug">{label}</p>
+      <p className="band-faint text-[13px] leading-snug">{note}</p>
+    </div>
+  );
+}
+
+/** The tally under the doors, every figure with the count it rests on. */
+function Tally({ data, copy }) {
+  const machine = data.tally.auto.seconds_exposed;
+  const person = data.tally.human.seconds_exposed;
+  const { notes } = data;
+  const ai = data.ai?.live?.answers ? data.ai.live : data.ai?.cases;
+  const aiWords = data.ai?.live?.answers ? "live notes" : "test cases";
+
+  return (
+    <div className="mt-12 grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
+      <Stat
+        value={machine.count ? machine.median.toFixed(1) : "none yet"}
+        unit={machine.count ? "seconds" : ""}
+        label={copy.statMachine}
+        note={machine.count ? `middle value of ${plural(machine.count, "run", "runs")}` : copy.noRuns}
+      />
+      <Stat
+        value={person.count ? person.median.toFixed(1) : "none yet"}
+        unit={person.count ? "seconds" : ""}
+        label={copy.statPerson}
+        note={person.count ? `middle value of ${plural(person.count, "run", "runs")}` : copy.noRuns}
+      />
+      <Stat
+        value={notes.shown_wrong_note ? `${notes.caught_wrong_note} of ${notes.shown_wrong_note}` : "none yet"}
+        label={copy.statCaught}
+        note={
+          notes.shown_wrong_note
+            ? `${notes.signed_wrong_note} signed one, from ${plural(notes.decisions, "decision", "decisions")}`
+            : copy.noWrongNotes
+        }
+      />
+      <Stat
+        value={ai?.answers ? `${ai.named_the_right_door} of ${ai.answers}` : "none yet"}
+        label={copy.statAi}
+        note={ai?.answers ? `on ${aiWords}` : copy.noAi}
+      />
+    </div>
+  );
+}
+
+export default function TrustGap({ config }) {
+  // Add ?rehearsal to the address to practise. Those runs are real and are
+  // stored, and they are left out of every figure shown here.
+  const rehearsal = useMemo(
+    () => /[?&]rehearsal\b/.test(window.location.search),
+    [],
+  );
+  const game = useTrustGap(config.api, rehearsal ? "rehearsal" : "site");
+  const { summary, play, now } = game;
+  const { copy } = config;
+
+  if (!game.configured) return null;
+
+  const data = summary.data;
+  const aiActive = Boolean(data?.ai?.enabled && !data?.daily?.ai_reached);
+  const limitReached = Boolean(data?.daily?.reached) && play.view === "start" && !play.busy;
+
+  return (
+    <Section
+      id="trust-gap"
+      tone="gray"
+      eyebrow={config.eyebrow}
+      title={config.title}
+      lede={config.lede}
+    >
+      <motion.div
+        initial="hidden"
+        whileInView="visible"
+        viewport={REVEAL_VIEWPORT_CONTAINER}
+        variants={fadeUp}
+      >
+        <div className="band-card grid grid-cols-1 gap-10 rounded-tile p-6 sm:p-10 lg:grid-cols-[1.05fr_1fr] lg:gap-14">
+          <div className="flex flex-col gap-6">
+            <div className="flex items-start justify-center gap-6 sm:gap-10">
+              <Door
+                label={copy.machineDoor}
+                accent="var(--tone-link)"
+                run={play.machine}
+                now={now}
+                openWords={(s) => `open ${s} s`}
+                shutWords={(s) => `closed in ${s} s`}
+              />
+              <Door
+                label={copy.yourDoor}
+                accent="var(--color-amber)"
+                run={play.yours}
+                now={now}
+                openWords={(s) => `open for ${s} seconds`}
+                shutWords={(s) => `closed after ${s} seconds`}
+              />
+            </div>
+            <p className="band-faint text-center text-[12px] leading-relaxed">{copy.doorNote}</p>
+          </div>
+
+          {/* A floor on the height, so the card does not jump as the panel
+              moves from one step to the next. */}
+          <div className="flex flex-col justify-center gap-4 lg:min-h-[340px]" aria-live="polite">
+            {rehearsal && (
+              <p className="band-chip self-start rounded-full px-3 py-1 text-[12px] font-medium">
+                {copy.rehearsal}
+              </p>
+            )}
+            <Panel copy={copy} game={game} aiActive={aiActive} />
+            {(play.message || limitReached) && (
+              <p className="text-[14px] leading-snug" style={{ color: "var(--color-amber)" }}>
+                {play.message || copy.limitReached}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {data ? (
+          <>
+            <Tally data={data} copy={copy} />
+            <p className="band-faint mt-8 text-[13px] leading-relaxed">
+              {`${copy.restsOn} ${plural(data.total_runs, "run", "runs")}. `}
+              {summary.status === "stale" && `${copy.stale} `}
+              <a href={config.repo} className="chevron-link" target="_blank" rel="noreferrer">
+                {copy.repoLink}
+              </a>
+            </p>
+          </>
+        ) : (
+          <p className="band-faint mt-10 text-center text-[14px]">
+            {summary.status === "unreachable" ? copy.unreachable : copy.loading}
+          </p>
+        )}
+      </motion.div>
+    </Section>
+  );
+}

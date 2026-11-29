@@ -10,6 +10,7 @@ import ScrollProgress from "./components/ScrollProgress.jsx";
 import HeroStage from "./components/HeroStage.jsx";
 import HighlightRail from "./components/HighlightRail.jsx";
 import FeatureBand from "./components/FeatureBand.jsx";
+import TrustGap from "./components/TrustGap.jsx";
 import ProLineup from "./components/ProLineup.jsx";
 import TechSpecs from "./components/TechSpecs.jsx";
 import ExperienceRail from "./components/ExperienceRail.jsx";
@@ -44,8 +45,18 @@ function parseRoute(hash) {
 }
 
 export default function App() {
-  const { meta, nav, hero, highlights, projects, specs, experience, credentials, contact } =
-    resumeData;
+  const {
+    meta,
+    nav,
+    hero,
+    highlights,
+    projects,
+    trustGap,
+    specs,
+    experience,
+    credentials,
+    contact,
+  } = resumeData;
 
   // Called exactly once for the whole page. Both telemetry badges read from
   // this single result, so a first visit increments the counter one time.
@@ -138,6 +149,9 @@ export default function App() {
               <HeroStage hero={hero} meta={meta} onNavigate={navigate} />
               <HighlightRail highlights={highlights} />
               <FeatureBand project={featured} />
+              {/* A gray band between the light feature band and the dark
+                  lineup, which keeps the tones alternating. */}
+              <TrustGap config={trustGap} />
               <ProLineup projects={rest} />
               <TechSpecs specs={specs} />
               <ExperienceRail experience={experience} />

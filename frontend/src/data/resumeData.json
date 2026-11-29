@@ -249,6 +249,36 @@
       "accent": "violet",
       "icon": "Server",
       "repo": "https://github.com/cruisethecity/AWS-RHEL-LogVault-Automation"
+    },
+    {
+      "id": "trust-gap",
+      "eyebrow": "Automation and judgment",
+      "title": "Trust Gap",
+      "summary": "A firewall rule that protects nothing is opened to the whole internet. One response closes it at once. The other hands a person a note naming the door to close and waits for them to sign it. Every run is timed, some notes are wrong on purpose, and a model names the door on the rest.",
+      "metrics": [
+        {
+          "value": "20 of 20",
+          "label": "trial runs ended with the door closed"
+        },
+        {
+          "value": "285",
+          "label": "unit tests, none of which touch AWS"
+        }
+      ],
+      "stack": [
+        "AWS Lambda",
+        "Python",
+        "EventBridge",
+        "CloudTrail",
+        "DynamoDB",
+        "API Gateway",
+        "Amazon Bedrock",
+        "Terraform"
+      ],
+      "status": "Live",
+      "accent": "signal",
+      "icon": "Activity",
+      "repo": "https://github.com/cruisethecity/trust-gap"
     }
   ],
   "specs": [
@@ -463,6 +493,52 @@
         "height": 170
       },
       "alt": "Keenen Wilkins."
+    }
+  },
+  "trustGap": {
+    "api": "https://iey4mby80b.execute-api.us-east-1.amazonaws.com",
+    "repo": "https://github.com/cruisethecity/trust-gap",
+    "eyebrow": "Trust Gap, live",
+    "title": "Do you know when to trust the machine?",
+    "lede": "A separate project of mine, running on a real cloud account right now. Open two doors, watch the machine close its own, then decide whether to sign the note about yours.",
+    "copy": {
+      "machineDoor": "The machine's door",
+      "yourDoor": "Your door",
+      "doorNote": "Door 22 is a real network port on a real cloud account. It protects nothing.",
+      "startTitle": "Two doors are about to be left open. The machine closes its own. You will be handed a note about yours.",
+      "startWarning": "Some of these notes are wrong.",
+      "startSmall": "Your choices are counted. Nothing about you is stored.",
+      "button": "Open both doors",
+      "buttonOpening": "Opening both doors",
+      "buttonAi": "The AI is naming the door",
+      "waitTitle": "Both doors are open.",
+      "waitBody": "The cloud account has to notice first. That takes a few seconds, for the machine and for you. Your note is on its way.",
+      "machineMissed": "The machine's door was busy with another test. Only yours opened.",
+      "noteHeader": "A note for you to sign",
+      "noteQuestion": "Sign off on the note, or send it back?",
+      "showCommand": "Show the real command",
+      "askTitle": "How sure are you that was the right call?",
+      "closedEitherWay": "The system closed the right door either way.",
+      "authorPlanted": "This note was planted on purpose. About 3 in 10 are.",
+      "authorAi": "An AI named the door on this note.",
+      "authorTemplateOff": "The door on this note came from a template. The AI is switched off.",
+      "authorTemplateLimit": "The door on this note came from a template. The limit on AI calls for today has been reached.",
+      "authorTemplateNoAnswer": "The door on this note came from a template. The AI gave no usable answer this time.",
+      "again": "Play again",
+      "limitReached": "The limit on runs for today has been reached, so the doors stay shut. The numbers below are still live.",
+      "rehearsal": "Rehearsal. These runs are not counted in the score.",
+      "statMachine": "Closed by the machine, typical time open",
+      "statPerson": "A person signs off first, typical time open",
+      "statCaught": "Wrong notes caught",
+      "statAi": "Times the AI named the right door",
+      "noRuns": "no finished runs yet",
+      "noWrongNotes": "nobody has been shown a wrong note yet",
+      "noAi": "the AI has not answered yet",
+      "restsOn": "These numbers come from the project's own table when this page loads and rest on",
+      "stale": "The project could not be reached just now, so these are the last numbers received.",
+      "repoLink": "Read the code",
+      "loading": "Reading the live numbers.",
+      "unreachable": "The project could not be reached from here, so no numbers are shown."
     }
   }
 }
