@@ -40,6 +40,11 @@ function endTime(run) {
   return run ? run.fixed_at_ms || run.closed_at_ms || null : null;
 }
 
+/** Nothing more can happen to this run: its door is shut, or it failed. */
+function isOver(run) {
+  return Boolean(run) && (Boolean(endTime(run)) || run.status === "error");
+}
+
 export function isOpen(run) {
   return Boolean(run && run.opened_at_ms && !endTime(run));
 }
@@ -61,6 +66,8 @@ export function useTrustGap(api, source) {
   // timers and must not restart them when it changes.
   const clockOffset = useRef(0);
   const ids = useRef({ machine: null, yours: null });
+  // Which of the two runs no longer needs to be asked about.
+  const settled = useRef({ machine: false, yours: false });
 
   const call = useCallback(
     async (method, path, body) => {
@@ -114,38 +121,67 @@ export function useTrustGap(api, source) {
   const readRun = useCallback(
     async (id) => {
       const answer = await call("GET", `/runs/${id}`);
-      if (answer.status !== 200) return null;
-      clockOffset.current = answer.body.server_time_ms - Date.now();
-      return answer.body.run;
+      if (answer.status === 200) {
+        clockOffset.current = answer.body.server_time_ms - Date.now();
+        return { run: answer.body.run, gone: false };
+      }
+      // 404 means the run no longer exists, so there is nothing left to ask
+      // about. Any other failure may pass, and the next read tries again.
+      return { run: null, gone: answer.status === 404 };
     },
     [call],
   );
 
-  // While a play is under way, follow both runs.
+  // While a play is under way, follow both runs, and stop following each one
+  // the moment nothing more can happen to it. The first version of this kept
+  // asking about finished runs for as long as the page stayed open, which is
+  // a steady stream of pointless requests from every visitor who plays once
+  // and leaves the tab behind. Now a finished play goes quiet.
   const playing = play.view !== "start";
   useEffect(() => {
     if (!playing) return undefined;
 
     let cancelled = false;
+    let timer = null;
+
     const tick = async () => {
+      // Nobody is watching the doors in a hidden tab. It catches up when the
+      // tab is shown again.
+      if (document.hidden) return;
+
       const { machine: machineId, yours: yoursId } = ids.current;
+      const follow = {
+        machine: Boolean(machineId) && !settled.current.machine,
+        yours: Boolean(yoursId) && !settled.current.yours,
+      };
+      if (!follow.machine && !follow.yours) {
+        window.clearInterval(timer);
+        return;
+      }
+
       const [machine, yours] = await Promise.all([
-        machineId ? readRun(machineId) : null,
-        yoursId ? readRun(yoursId) : null,
+        follow.machine ? readRun(machineId) : null,
+        follow.yours ? readRun(yoursId) : null,
       ]);
       if (cancelled || ids.current.yours !== yoursId) return;
 
+      if (machine && (machine.gone || isOver(machine.run))) settled.current.machine = true;
+      if (yours && (yours.gone || isOver(yours.run))) settled.current.yours = true;
+
       setPlay((previous) => {
         const next = { ...previous };
-        if (machine) next.machine = machine;
-        if (yours) {
-          next.yours = yours;
-          if (previous.view === "wait" && yours.status === "awaiting_approval") {
+        if (machine?.run) next.machine = machine.run;
+        if (yours?.run) {
+          const run = yours.run;
+          // The answer to the confidence question carries the reveal. A read
+          // that set off before it must not replace that with an older copy.
+          if (!(previous.yours?.reveal && !run.reveal)) next.yours = run;
+          if (previous.view === "wait" && run.status === "awaiting_approval") {
             next.view = "note";
           }
           // Nobody answered and the time limit closed the door.
-          if (yours.status === "timed_out" && yours.reveal) next.view = "reveal";
-          if (yours.status === "error") {
+          if (run.status === "timed_out" && run.reveal) next.view = "reveal";
+          if (run.status === "error") {
             ids.current = { machine: null, yours: null };
             return {
               ...FRESH,
@@ -158,7 +194,7 @@ export function useTrustGap(api, source) {
     };
 
     const first = window.setTimeout(tick, 0);
-    const timer = window.setInterval(tick, RUN_POLL_MS);
+    timer = window.setInterval(tick, RUN_POLL_MS);
     return () => {
       cancelled = true;
       window.clearTimeout(first);
@@ -204,6 +240,7 @@ export function useTrustGap(api, source) {
     }
 
     ids.current = { machine: auto.run_id || null, yours: human.run_id };
+    settled.current = { machine: false, yours: false };
     setPlay({ ...FRESH, view: "wait", machineMissed: !auto.run_id });
   }, [base, call, play.busy, source]);
 
@@ -247,6 +284,7 @@ export function useTrustGap(api, source) {
 
   const reset = useCallback(() => {
     ids.current = { machine: null, yours: null };
+    settled.current = { machine: false, yours: false };
     setPlay(FRESH);
     loadSummary();
   }, [loadSummary]);
