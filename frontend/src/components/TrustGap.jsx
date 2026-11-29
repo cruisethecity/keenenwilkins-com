@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { motion } from "motion/react";
+import { useMemo, useRef } from "react";
+import { motion, useInView } from "motion/react";
 import Section from "./primitives/Section.jsx";
 import { fadeUp, REVEAL_VIEWPORT_CONTAINER } from "../lib/motion.js";
 import { isOpen, openFor, useTrustGap } from "../hooks/useTrustGap.js";
@@ -23,6 +23,9 @@ import { isOpen, openFor, useTrustGap } from "../hooks/useTrustGap.js";
  *
  * Colors come from the band's own tone variables, so the doors would still
  * read correctly if this band were ever moved to a different ground.
+ *
+ * The band only reads the live numbers while it is on screen. Most visitors
+ * never scroll this far, and they should cost the project nothing.
  */
 
 const CONFIDENCE = [
@@ -103,10 +106,11 @@ function Door({ label, accent, run, now, openWords, shutWords }) {
         />
       </div>
 
+      {/* Not a live region. The seconds change ten times a second, and a
+          screen reader would be made to read every one of them. */}
       <p
         className="min-h-[2.6em] text-center font-mono text-[13px] font-semibold leading-snug"
         style={{ color: accent }}
-        aria-live="polite"
       >
         {status}
       </p>
@@ -169,7 +173,7 @@ function revealWords(run) {
 }
 
 /** The right hand panel: start, wait, the note, the confidence question, the reveal. */
-function Panel({ copy, game, aiActive }) {
+function Panel({ copy, game, aiActive, paused }) {
   const { play, start, decide, confide, reset } = game;
   const run = play.yours;
 
@@ -223,6 +227,17 @@ function Panel({ copy, game, aiActive }) {
     );
   }
 
+  if (play.view === "ask" && play.late) {
+    // The time to answer has run out. The project reveals the run a few
+    // seconds later, and until then there is nothing to press.
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="band-ink text-title font-semibold">{copy.askTitle}</p>
+        <p className="band-muted text-[17px] leading-[1.47]">{copy.lateWait}</p>
+      </div>
+    );
+  }
+
   if (play.view === "ask") {
     return (
       <div className="flex flex-col gap-5">
@@ -246,9 +261,9 @@ function Panel({ copy, game, aiActive }) {
 
   if (play.view === "reveal" && run?.reveal && run.note) {
     const words = revealWords(run);
-    const said = run.confidence
-      ? `You said you were ${CONFIDENCE_WORDS[run.confidence]}. `
-      : "";
+    let said = "";
+    if (run.confidence) said = `You said you were ${CONFIDENCE_WORDS[run.confidence]}. `;
+    else if (run.decision) said = `${copy.lateReveal} `;
     return (
       <div className="flex flex-col gap-4">
         <p className="band-link text-[13px] font-semibold uppercase tracking-[0.08em]">
@@ -271,13 +286,22 @@ function Panel({ copy, game, aiActive }) {
     );
   }
 
+  // Play is switched off for this page for now. Say so instead of offering
+  // a button that would be refused.
+  if (paused) {
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="band-ink text-title font-semibold text-balance">{copy.pausedTitle}</p>
+        <p className="band-muted text-[17px] leading-[1.47]">{copy.pausedBody}</p>
+      </div>
+    );
+  }
+
   // Start. Also what shows if a view has no data to draw yet.
   return (
     <div className="flex flex-col gap-4">
       <p className="band-ink text-title font-semibold text-balance">{copy.startTitle}</p>
-      <p className="text-[17px] font-semibold" style={{ color: "var(--color-amber)" }}>
-        {copy.startWarning}
-      </p>
+      <p className="band-amber text-[17px] font-semibold">{copy.startWarning}</p>
       <p className="band-muted text-[15px] leading-[1.47]">{copy.startSmall}</p>
       <button
         type="button"
@@ -309,22 +333,24 @@ function Tally({ data, copy }) {
   const machine = data.tally.auto.seconds_exposed;
   const person = data.tally.human.seconds_exposed;
   const { notes } = data;
+  // A figure is only drawn when it is there to draw.
+  const timed = (spread) => spread.count > 0 && typeof spread.median === "number";
   const ai = data.ai?.live?.answers ? data.ai.live : data.ai?.cases;
   const aiWords = data.ai?.live?.answers ? "live notes" : "test cases";
 
   return (
     <div className="mt-12 grid grid-cols-1 gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
       <Stat
-        value={machine.count ? machine.median.toFixed(1) : "none yet"}
-        unit={machine.count ? "seconds" : ""}
+        value={timed(machine) ? machine.median.toFixed(1) : "none yet"}
+        unit={timed(machine) ? "seconds" : ""}
         label={copy.statMachine}
-        note={machine.count ? `middle value of ${plural(machine.count, "run", "runs")}` : copy.noRuns}
+        note={timed(machine) ? `middle value of ${plural(machine.count, "run", "runs")}` : copy.noRuns}
       />
       <Stat
-        value={person.count ? person.median.toFixed(1) : "none yet"}
-        unit={person.count ? "seconds" : ""}
+        value={timed(person) ? person.median.toFixed(1) : "none yet"}
+        unit={timed(person) ? "seconds" : ""}
         label={copy.statPerson}
-        note={person.count ? `middle value of ${plural(person.count, "run", "runs")}` : copy.noRuns}
+        note={timed(person) ? `middle value of ${plural(person.count, "run", "runs")}` : copy.noRuns}
       />
       <Stat
         value={notes.shown_wrong_note ? `${notes.caught_wrong_note} of ${notes.shown_wrong_note}` : "none yet"}
@@ -351,15 +377,25 @@ export default function TrustGap({ config }) {
     () => /[?&]rehearsal\b/.test(window.location.search),
     [],
   );
-  const game = useTrustGap(config.api, rehearsal ? "rehearsal" : "site");
+  const source = rehearsal ? "rehearsal" : "site";
+
+  // True while the band is on screen, or within a short scroll of it.
+  const bandRef = useRef(null);
+  const visible = useInView(bandRef, { margin: "300px" });
+
+  const game = useTrustGap(config.api, source, visible);
   const { summary, play, now } = game;
   const { copy } = config;
 
   if (!game.configured) return null;
 
   const data = summary.data;
+  const idle = play.view === "start" && !play.busy;
   const aiActive = Boolean(data?.ai?.enabled && !data?.daily?.ai_reached);
-  const limitReached = Boolean(data?.daily?.reached) && play.view === "start" && !play.busy;
+  const paused = idle && Array.isArray(data?.paused_sources) && data.paused_sources.includes(source);
+  // Said before anyone presses and is refused. A paused band already says so.
+  const limitReached = idle && !paused && Boolean(data?.daily?.reached);
+  const message = copy.messages[play.message] || (limitReached ? copy.messages.limit : "");
 
   return (
     <Section
@@ -370,6 +406,7 @@ export default function TrustGap({ config }) {
       lede={config.lede}
     >
       <motion.div
+        ref={bandRef}
         initial="hidden"
         whileInView="visible"
         viewport={REVEAL_VIEWPORT_CONTAINER}
@@ -388,7 +425,7 @@ export default function TrustGap({ config }) {
               />
               <Door
                 label={copy.yourDoor}
-                accent="var(--color-amber)"
+                accent="var(--tone-amber)"
                 run={play.yours}
                 now={now}
                 openWords={(s) => `open for ${s} seconds`}
@@ -406,12 +443,8 @@ export default function TrustGap({ config }) {
                 {copy.rehearsal}
               </p>
             )}
-            <Panel copy={copy} game={game} aiActive={aiActive} />
-            {(play.message || limitReached) && (
-              <p className="text-[14px] leading-snug" style={{ color: "var(--color-amber)" }}>
-                {play.message || copy.limitReached}
-              </p>
-            )}
+            <Panel copy={copy} game={game} aiActive={aiActive} paused={paused} />
+            {message && <p className="band-amber text-[14px] leading-snug">{message}</p>}
           </div>
         </div>
 

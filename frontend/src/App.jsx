@@ -11,6 +11,7 @@ import HeroStage from "./components/HeroStage.jsx";
 import HighlightRail from "./components/HighlightRail.jsx";
 import FeatureBand from "./components/FeatureBand.jsx";
 import TrustGap from "./components/TrustGap.jsx";
+import Quiet from "./components/primitives/Quiet.jsx";
 import ProLineup from "./components/ProLineup.jsx";
 import TechSpecs from "./components/TechSpecs.jsx";
 import ExperienceRail from "./components/ExperienceRail.jsx";
@@ -151,7 +152,9 @@ export default function App() {
               <FeatureBand project={featured} />
               {/* A gray band between the light feature band and the dark
                   lineup, which keeps the tones alternating. */}
-              <TrustGap config={trustGap} />
+              <Quiet>
+                <TrustGap config={trustGap} />
+              </Quiet>
               <ProLineup projects={rest} />
               <TechSpecs specs={specs} />
               <ExperienceRail experience={experience} />

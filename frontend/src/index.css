@@ -202,6 +202,7 @@
     --tone-lede: var(--color-muted);
     --tone-link: var(--color-link);
     --tone-signal: var(--color-signal);
+    --tone-amber: var(--color-amber);
     background-color: var(--color-page);
     color: var(--tone-ink);
   }
@@ -222,6 +223,7 @@
     --tone-card-hover: var(--color-onyx-raised);
     --tone-link: var(--color-link-dark);
     --tone-signal: var(--color-signal-dark);
+    --tone-amber: var(--color-amber-dark);
     /* Apple sets the eyebrow and the lede in #86868b on black. On light
      * grounds this site keeps the darker #6e6e73 for the lede instead,
      * because #86868b on white is 3.6 to 1 and fails contrast at 17px. */
@@ -257,6 +259,12 @@
 
   .band-signal {
     color: var(--tone-signal);
+  }
+
+  /* A caution, and the second voice where two things are compared. Dark
+   * amber on light grounds, bright amber on black. */
+  .band-amber {
+    color: var(--tone-amber);
   }
 
   .band-rule {

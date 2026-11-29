@@ -507,7 +507,7 @@
       "doorNote": "Door 22 is a real network port on a real cloud account. It protects nothing.",
       "startTitle": "Two doors are about to be left open. The machine closes its own. You will be handed a note about yours.",
       "startWarning": "Some of these notes are wrong.",
-      "startSmall": "Your choices are counted. Nothing about you is stored.",
+      "startSmall": "Your choices are counted. Trust Gap stores nothing about you.",
       "button": "Open both doors",
       "buttonOpening": "Opening both doors",
       "buttonAi": "The AI is naming the door",
@@ -525,7 +525,6 @@
       "authorTemplateLimit": "The door on this note came from a template. The limit on AI calls for today has been reached.",
       "authorTemplateNoAnswer": "The door on this note came from a template. The AI gave no usable answer this time.",
       "again": "Play again",
-      "limitReached": "The limit on runs for today has been reached, so the doors stay shut. The numbers below are still live.",
       "rehearsal": "Rehearsal. These runs are not counted in the score.",
       "statMachine": "Closed by the machine, typical time open",
       "statPerson": "A person signs off first, typical time open",
@@ -534,11 +533,26 @@
       "noRuns": "no finished runs yet",
       "noWrongNotes": "nobody has been shown a wrong note yet",
       "noAi": "the AI has not answered yet",
-      "restsOn": "These numbers come from the project's own table when this page loads and rest on",
+      "restsOn": "These numbers are read from the project's own table while this band is on screen. The run figures rest on",
       "stale": "The project could not be reached just now, so these are the last numbers received.",
       "repoLink": "Read the code",
       "loading": "Reading the live numbers.",
-      "unreachable": "The project could not be reached from here, so no numbers are shown."
+      "unreachable": "The project could not be reached from here, so no numbers are shown.",
+      "pausedTitle": "Playing from this page is paused.",
+      "pausedBody": "The same two doors are in use at a live event right now. The numbers below are still live. Come back later to open them yourself.",
+      "lateWait": "The time to answer that has run out. What happened will show here in a few seconds.",
+      "lateReveal": "You ran out of time to say how sure you were.",
+      "messages": {
+        "failed": "That did not start. Try again.",
+        "paused": "Playing from this page is paused for now. The numbers below are still live.",
+        "limit": "The limit on runs for today has been reached, so the doors stay shut. The numbers below are still live.",
+        "busy": "The doors are in use right now. Give it a few seconds and try again.",
+        "crowded": "Too many people at once. Give it a few seconds and try again.",
+        "unreachable": "The project could not be reached from here. Check the connection and try again.",
+        "notSent": "That did not go through. Try again.",
+        "late": "That answer came too late to count.",
+        "error": "Something went wrong with that run. Nothing was left open. Try again."
+      }
     }
   }
 }

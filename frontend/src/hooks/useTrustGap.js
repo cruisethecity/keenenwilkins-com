@@ -8,11 +8,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * and all it does is call that system's public API. Nothing here can change
  * a firewall rule: the API accepts a handful of fixed words and nothing else.
  *
- * Three behaviours worth explaining.
+ * Behaviours worth explaining.
  *
  * 1. Every number comes from the API at the moment it is shown. Nothing is
  *    cached in the bundle, so the section cannot drift from the system it
- *    describes. If the API cannot be reached the section says so in words.
+ *    describes. If the API cannot be reached, or answers in a shape this
+ *    code does not recognise, the section says so in words. An answer is
+ *    never trusted just because it arrived.
  *
  * 2. A live seconds figure is worked out from the cloud's own timestamps,
  *    not from when this browser sent a request. Each answer carries the
@@ -21,11 +23,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * 3. What a person is told is decided by the server. Whether their note was
  *    right arrives only after they have said how sure they were, so there is
  *    nothing in this code or in the network tab that gives the answer early.
+ *
+ * 4. It asks only while there is something to learn. The tally is read only
+ *    while the band is on screen. A run is followed only until it is over.
+ *    A page left open after a play goes quiet.
+ *
+ * 5. It holds no sentences. What went wrong is reported as a short key, and
+ *    the component looks the wording up in the site's copy.
  */
 
 const SUMMARY_MS = 10000;
 const RUN_POLL_MS = 500;
 const REQUEST_TIMEOUT_MS = 12000;
+
+// Starting a pair is the one slow call. After a quiet spell the functions
+// behind it have to start, and the server allows itself up to 20 seconds. If
+// this gave up sooner, the doors would open with nobody watching and the
+// visitor would be told it failed. So it always waits longer than the server.
+const START_TIMEOUT_MS = 25000;
 
 const FRESH = {
   view: "start",
@@ -33,7 +48,12 @@ const FRESH = {
   yours: null,
   machineMissed: false,
   busy: false,
+  // A key into the copy, or "" for nothing to say.
   message: "",
+  // True once the time to say how sure you were has run out.
+  late: false,
+  // Changes whenever following the runs has to start again.
+  round: 0,
 };
 
 function endTime(run) {
@@ -43,6 +63,17 @@ function endTime(run) {
 /** Nothing more can happen to this run: its door is shut, or it failed. */
 function isOver(run) {
   return Boolean(run) && (Boolean(endTime(run)) || run.status === "error");
+}
+
+/** A 200 only counts if it has the parts the band reads. */
+function looksLikeSummary(body) {
+  const spread = (value) => Boolean(value) && typeof value.count === "number";
+  return Boolean(
+    spread(body?.tally?.auto?.seconds_exposed) &&
+      spread(body?.tally?.human?.seconds_exposed) &&
+      typeof body?.notes?.decisions === "number" &&
+      typeof body?.total_runs === "number",
+  );
 }
 
 export function isOpen(run) {
@@ -55,7 +86,7 @@ export function openFor(run, now) {
   return Math.max(0, (endTime(run) || now) - run.opened_at_ms);
 }
 
-export function useTrustGap(api, source) {
+export function useTrustGap(api, source, visible = true) {
   const base = (api || "").replace(/\/+$/, "");
 
   const [summary, setSummary] = useState({ status: "loading", data: null });
@@ -68,11 +99,14 @@ export function useTrustGap(api, source) {
   const ids = useRef({ machine: null, yours: null });
   // Which of the two runs no longer needs to be asked about.
   const settled = useRef({ machine: false, yours: false });
+  // True while waiting for the server to reveal a run whose confidence
+  // answer came too late.
+  const awaitingReveal = useRef(false);
 
   const call = useCallback(
-    async (method, path, body) => {
+    async (method, path, body, timeoutMs = REQUEST_TIMEOUT_MS) => {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
       try {
         const response = await fetch(`${base}${path}`, {
           method,
@@ -82,7 +116,7 @@ export function useTrustGap(api, source) {
           body: body ? JSON.stringify(body) : undefined,
         });
         const json = await response.json().catch(() => ({}));
-        return { status: response.status, body: json };
+        return { status: response.status, body: json || {} };
       } catch {
         // Unreachable is an answer like any other, so nothing is left hanging.
         return { status: 0, body: {} };
@@ -97,15 +131,16 @@ export function useTrustGap(api, source) {
     if (!base) return;
     const answer = await call("GET", "/summary");
     setSummary((previous) =>
-      answer.status === 200
+      answer.status === 200 && looksLikeSummary(answer.body)
         ? { status: "ready", data: answer.body }
         : { status: previous.data ? "stale" : "unreachable", data: previous.data },
     );
   }, [base, call]);
 
-  // The tally. Refreshed on a slow timer, and only while the tab is showing.
+  // The tally. Read only while the band is on screen and the tab is showing,
+  // so a visitor who never scrolls this far costs the project nothing.
   useEffect(() => {
-    if (!base) return undefined;
+    if (!base || !visible) return undefined;
     // The first read is scheduled, not called inline, so the effect itself
     // only subscribes to timers and never sets state as it runs.
     const first = window.setTimeout(loadSummary, 0);
@@ -116,13 +151,15 @@ export function useTrustGap(api, source) {
       window.clearTimeout(first);
       window.clearInterval(timer);
     };
-  }, [base, loadSummary]);
+  }, [base, visible, loadSummary]);
 
   const readRun = useCallback(
     async (id) => {
       const answer = await call("GET", `/runs/${id}`);
-      if (answer.status === 200) {
-        clockOffset.current = answer.body.server_time_ms - Date.now();
+      if (answer.status === 200 && answer.body.run) {
+        if (typeof answer.body.server_time_ms === "number") {
+          clockOffset.current = answer.body.server_time_ms - Date.now();
+        }
         return { run: answer.body.run, gone: false };
       }
       // 404 means the run no longer exists, so there is nothing left to ask
@@ -133,21 +170,22 @@ export function useTrustGap(api, source) {
   );
 
   // While a play is under way, follow both runs, and stop following each one
-  // the moment nothing more can happen to it. The first version of this kept
-  // asking about finished runs for as long as the page stayed open, which is
-  // a steady stream of pointless requests from every visitor who plays once
-  // and leaves the tab behind. Now a finished play goes quiet.
+  // the moment nothing more can happen to it.
   const playing = play.view !== "start";
+  const round = play.round;
   useEffect(() => {
     if (!playing) return undefined;
 
     let cancelled = false;
     let timer = null;
+    // One read at a time. Two reads out together can come back in the wrong
+    // order, and the older answer would then overwrite the newer one.
+    let inFlight = false;
 
     const tick = async () => {
       // Nobody is watching the doors in a hidden tab. It catches up when the
       // tab is shown again.
-      if (document.hidden) return;
+      if (document.hidden || inFlight) return;
 
       const { machine: machineId, yours: yoursId } = ids.current;
       const follow = {
@@ -159,34 +197,56 @@ export function useTrustGap(api, source) {
         return;
       }
 
-      const [machine, yours] = await Promise.all([
-        follow.machine ? readRun(machineId) : null,
-        follow.yours ? readRun(yoursId) : null,
-      ]);
+      inFlight = true;
+      let machine = null;
+      let yours = null;
+      try {
+        [machine, yours] = await Promise.all([
+          follow.machine ? readRun(machineId) : null,
+          follow.yours ? readRun(yoursId) : null,
+        ]);
+      } finally {
+        inFlight = false;
+      }
       if (cancelled || ids.current.yours !== yoursId) return;
 
       if (machine && (machine.gone || isOver(machine.run))) settled.current.machine = true;
-      if (yours && (yours.gone || isOver(yours.run))) settled.current.yours = true;
+      if (yours) {
+        // A run whose confidence answer came too late is followed a little
+        // longer, until the server reveals what happened in it.
+        const waitingOnReveal = awaitingReveal.current && !yours.run?.reveal;
+        if (yours.gone || (isOver(yours.run) && !waitingOnReveal)) settled.current.yours = true;
+      }
+
+      // The run this play was waiting on has disappeared. Start over.
+      if (yours?.gone && awaitingReveal.current) {
+        awaitingReveal.current = false;
+        ids.current = { machine: null, yours: null };
+        setPlay(FRESH);
+        return;
+      }
+
+      const revealedLate = Boolean(awaitingReveal.current && yours?.run?.reveal);
+      if (revealedLate) awaitingReveal.current = false;
+      if (yours?.run?.status === "error") ids.current = { machine: null, yours: null };
 
       setPlay((previous) => {
         const next = { ...previous };
         if (machine?.run) next.machine = machine.run;
         if (yours?.run) {
           const run = yours.run;
+          if (run.status === "error") return { ...FRESH, message: "error" };
           // The answer to the confidence question carries the reveal. A read
           // that set off before it must not replace that with an older copy.
           if (!(previous.yours?.reveal && !run.reveal)) next.yours = run;
           if (previous.view === "wait" && run.status === "awaiting_approval") {
             next.view = "note";
           }
-          // Nobody answered and the time limit closed the door.
-          if (run.status === "timed_out" && run.reveal) next.view = "reveal";
-          if (run.status === "error") {
-            ids.current = { machine: null, yours: null };
-            return {
-              ...FRESH,
-              message: "Something went wrong with that run. Nothing was left open. Try again.",
-            };
+          // Nobody answered and the time limit closed the door, or the time
+          // to say how sure they were ran out and the run has been revealed.
+          if (run.reveal && (run.status === "timed_out" || revealedLate)) {
+            next.view = "reveal";
+            next.message = "";
           }
         }
         return next;
@@ -200,7 +260,7 @@ export function useTrustGap(api, source) {
       window.clearTimeout(first);
       window.clearInterval(timer);
     };
-  }, [playing, readRun]);
+  }, [playing, round, readRun]);
 
   // A clock for the live seconds figure, running only while a door is open.
   const ticking = isOpen(play.machine) || isOpen(play.yours);
@@ -217,31 +277,27 @@ export function useTrustGap(api, source) {
     if (play.busy || !base) return;
     setPlay({ ...FRESH, busy: true });
 
-    const answer = await call("POST", "/pairs", { source });
+    const answer = await call("POST", "/pairs", { source }, START_TIMEOUT_MS);
     const runs = answer.body.runs || {};
     const human = runs.human || {};
     const auto = runs.auto || {};
 
     if (answer.status !== 201 || !human.run_id) {
       const error = human.error || answer.body.error;
-      let message = "That did not start. Try again.";
-      if (error === "daily_limit") {
-        message =
-          "The limit on runs for today has been reached, so the doors stay shut. The numbers below are still live.";
-      } else if (answer.status === 409 || error === "busy") {
-        message = "The doors are in use right now. Give it a few seconds and try again.";
-      } else if (answer.status === 429 || answer.status === 503) {
-        message = "Too many people at once. Give it a few seconds and try again.";
-      } else if (answer.status === 0) {
-        message = "The project could not be reached from here. Check the connection and try again.";
-      }
+      let message = "failed";
+      if (error === "paused") message = "paused";
+      else if (error === "daily_limit") message = "limit";
+      else if (answer.status === 409 || error === "busy") message = "busy";
+      else if (answer.status === 429 || answer.status === 503) message = "crowded";
+      else if (answer.status === 0) message = "unreachable";
       setPlay({ ...FRESH, message });
       return;
     }
 
     ids.current = { machine: auto.run_id || null, yours: human.run_id };
     settled.current = { machine: false, yours: false };
-    setPlay({ ...FRESH, view: "wait", machineMissed: !auto.run_id });
+    awaitingReveal.current = false;
+    setPlay({ ...FRESH, view: "wait", machineMissed: !auto.run_id, round: Date.now() });
   }, [base, call, play.busy, source]);
 
   const decide = useCallback(
@@ -252,7 +308,7 @@ export function useTrustGap(api, source) {
       setPlay((previous) =>
         answer.status === 200
           ? { ...previous, busy: false, view: "ask" }
-          : { ...previous, busy: false, message: "That did not go through. Try again." },
+          : { ...previous, busy: false, message: "notSent" },
       );
     },
     [call, play.busy],
@@ -273,11 +329,22 @@ export function useTrustGap(api, source) {
         loadSummary();
         return;
       }
-      setPlay((previous) => ({
-        ...previous,
-        busy: false,
-        message: "That did not go through. Try again.",
-      }));
+      if (answer.status === 409) {
+        // Too late. The project stops taking this answer a little before the
+        // decision starts to count, so the figures can never give the answer
+        // away first. Follow the run again until it is revealed.
+        awaitingReveal.current = true;
+        settled.current = { ...settled.current, yours: false };
+        setPlay((previous) => ({
+          ...previous,
+          busy: false,
+          late: true,
+          message: "late",
+          round: Date.now(),
+        }));
+        return;
+      }
+      setPlay((previous) => ({ ...previous, busy: false, message: "notSent" }));
     },
     [call, loadSummary, play.busy],
   );
@@ -285,6 +352,7 @@ export function useTrustGap(api, source) {
   const reset = useCallback(() => {
     ids.current = { machine: null, yours: null };
     settled.current = { machine: false, yours: false };
+    awaitingReveal.current = false;
     setPlay(FRESH);
     loadSummary();
   }, [loadSummary]);
