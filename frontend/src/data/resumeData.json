@@ -254,14 +254,14 @@
       "id": "trust-gap",
       "eyebrow": "Automation and judgment",
       "title": "Trust Gap",
-      "summary": "A firewall rule that protects nothing is opened to the whole internet. One response closes it at once. The other hands a person a note naming the door to close and waits for them to sign it. Every run is timed, some notes are wrong on purpose, and a model names the door on the rest.",
+      "summary": "A firewall rule that protects nothing is opened to the whole internet. One response closes it at once. The other hands a person a note naming the door to close and waits for them to sign it or send it back. Every run is timed, some notes are wrong on purpose, and a model names the door on the rest. On the screen built for the i.c.stars Tech Expo, each run also comes with a card of doors to judge, and a wrong call leaves the door open 15 real seconds longer.",
       "metrics": [
         {
           "value": "20 of 20",
           "label": "trial runs ended with the door closed"
         },
         {
-          "value": "290+",
+          "value": "660+",
           "label": "unit tests, none of which touch AWS"
         }
       ],
@@ -512,7 +512,7 @@
       "buttonOpening": "Opening both doors",
       "buttonAi": "The AI is naming the door",
       "waitTitle": "Both doors are open.",
-      "waitBody": "The cloud account has to notice first. That takes a few seconds, for the machine and for you. Your note is on its way.",
+      "waitBody": "Nothing closes a door by itself. First the cloud account has to report that a door was opened, which takes a few seconds. Then the machine closes its door, and you are handed a note about yours.",
       "machineMissed": "The machine's door was busy with another test. Only yours opened.",
       "noteHeader": "A note for you to sign",
       "noteQuestion": "Sign off on the note, or send it back?",
