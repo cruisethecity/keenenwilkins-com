@@ -30,6 +30,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
  *
  * 5. It holds no sentences. What went wrong is reported as a short key, and
  *    the component looks the wording up in the site's copy.
+ *
+ * 6. Some runs carry a cost: a wrong call leaves the door really open for a
+ *    few seconds more. On those, from the answer until the reveal, the
+ *    project says only that the run is "decided", because whether the door
+ *    is open would give the answer away. Such a run is neither open nor
+ *    closed here until the project says which. After the reveal, a door that
+ *    is being held open is followed until the project says it has closed.
  */
 
 const SUMMARY_MS = 10000;
@@ -76,13 +83,28 @@ function looksLikeSummary(body) {
   );
 }
 
+/** Decided, and the project is not yet saying what happened to the door. */
+export function isVeiled(run) {
+  return Boolean(run) && run.status === "decided";
+}
+
+/** After a wrong call: the door is really still open, and the reveal is in. */
+export function isHeld(run) {
+  return Boolean(run) && run.status === "held" && Boolean(run.reveal);
+}
+
 export function isOpen(run) {
-  return Boolean(run && run.opened_at_ms && !endTime(run));
+  return Boolean(run && run.opened_at_ms && !endTime(run) && !isVeiled(run));
 }
 
 /** Milliseconds a run's door has been open, or was open for in total. */
 export function openFor(run, now) {
   if (!run || !run.opened_at_ms) return 0;
+  // While the door's fate is held back, the one time that is known is when
+  // the person answered.
+  if (isVeiled(run)) {
+    return run.decided_at_ms ? Math.max(0, run.decided_at_ms - run.opened_at_ms) : 0;
+  }
   return Math.max(0, (endTime(run) || now) - run.opened_at_ms);
 }
 
@@ -320,6 +342,12 @@ export function useTrustGap(api, source, visible = true) {
       setPlay((previous) => ({ ...previous, busy: true, message: "" }));
       const answer = await call("POST", `/runs/${ids.current.yours}/confidence`, { confidence });
       if (answer.status === 200 && answer.body.run) {
+        // The answer carries the project's clock, so a door that is being
+        // held open counts down against that clock and not this device's.
+        if (typeof answer.body.server_time_ms === "number") {
+          clockOffset.current = answer.body.server_time_ms - Date.now();
+          setNow(Date.now() + clockOffset.current);
+        }
         setPlay((previous) => ({
           ...previous,
           busy: false,
